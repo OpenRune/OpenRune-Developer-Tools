@@ -47,15 +47,24 @@ export const SOURCES = {
 		const { worldX, worldY, plane } = await fromGame("get_client_state");
 		return inGame(worldX === undefined ? [] : [{ value: worldX, title: "Where you stand", note: `${worldX}, ${worldY}`, fill: { y: worldY, fromY: worldY, plane } }]);
 	},
-	/** Tiles worth going to. */
+	/**
+	 * Tiles worth going to: beside a thing, on the side facing the player. Its own tile will not do,
+	 * as walking is a click on the tile and would attack, climb or pick up what is on it.
+	 */
 	places: async () => {
-		const found = await Promise.all([npcs(), players(), objects().then(all => all.filter(isUsable)), groundItems()]);
-		const others = found.flat().filter(thing => thing.name && !thing.isLocal && thing.worldX !== undefined);
-		return inGame(others.sort((a, b) => a.distance - b.distance).map(thing => ({
-			value: thing.worldX, title: thing.name, note: whereabouts(thing), fill: tileOf(thing),
-		})), "Around you");
+		const [me, things] = await Promise.all([fromGame("get_client_state"), nearbyThings()]);
+		return inGame(things.filter(thing => thing.distance > 1).map(thing => {
+			const x = thing.worldX + Math.sign(me.worldX - thing.worldX);
+			const y = thing.worldY + Math.sign(me.worldY - thing.worldY);
+			return { value: x, title: `Next to ${thing.name}`, note: `${near(thing)}, ${x}, ${y}`, fill: { y, plane: thing.plane } };
+		}), "Around you");
 	},
-	tiles: async () => [...await SOURCES.position(), ...await SOURCES.places()],
+	tiles: async () => [
+		...await SOURCES.position(),
+		...inGame((await nearbyThings()).map(thing => ({
+			value: thing.worldX, title: thing.name, note: whereabouts(thing), fill: tileOf(thing),
+		})), "Around you"),
+	],
 
 	interfaces: async () => {
 		const [names, open] = await Promise.all([loadNames("interfaces"), openInterfaces()]);
@@ -102,6 +111,10 @@ const npcs = async () => (await fromGame("list_npcs", { maxResults: 200 })).npcs
 const players = async () => (await fromGame("list_players", { maxResults: 200 })).players ?? [];
 const objects = async () => ((await fromGame("list_objects", { maxResults: 1000 })).objects ?? []).filter(({ name }) => name);
 const groundItems = async () => (await fromGame("list_ground_items", { maxResults: 200 })).items ?? [];
+async function nearbyThings() {
+	const found = await Promise.all([npcs(), players(), objects().then(all => all.filter(isUsable)), groundItems()]);
+	return found.flat().filter(thing => thing.name && !thing.isLocal && thing.worldX !== undefined).sort((a, b) => a.distance - b.distance);
+}
 const container = async inventoryId => ((await fromGame("get_inventory", { inventoryId })).items ?? []).filter(({ itemId }) => itemId >= 0);
 const openInterfaces = async () => (await fromGame("list_interfaces")).visibleInterfaceIds ?? [];
 
