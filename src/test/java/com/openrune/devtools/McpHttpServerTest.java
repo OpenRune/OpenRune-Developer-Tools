@@ -11,9 +11,12 @@ import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
@@ -323,6 +326,54 @@ class McpHttpServerTest
 		assertEquals(1, payload.getAsJsonArray("entries").size());
 		assertTrue(payload.getAsJsonArray("entries").get(0).getAsJsonObject()
 			.get("isError").getAsBoolean());
+	}
+
+	@Test
+	void dashboardCallsLeaveARunningCallAloneUnlessForced() throws Exception
+	{
+		JsonObject args = new JsonObject();
+		args.addProperty("condition", "game_state");
+		args.addProperty("state", "LOGGED_IN");
+		args.addProperty("timeoutMs", 20_000);
+		CompletableFuture<JsonElement> running = CompletableFuture.supplyAsync(() ->
+		{
+			try
+			{
+				return post(request(1, "tools/call", toolCall("wait_for", args, false, false)));
+			}
+			catch (IOException e)
+			{
+				throw new UncheckedIOException(e);
+			}
+		});
+
+		JsonObject refused = post(request(2, "tools/call", toolCall("get_status", new JsonObject(), true, false))).getAsJsonObject();
+		for (int i = 0; i < 100 && !refused.has("error"); i++)
+		{
+			refused = post(request(2, "tools/call", toolCall("get_status", new JsonObject(), true, false))).getAsJsonObject();
+		}
+		assertEquals("wait_for", refused.getAsJsonObject("error").getAsJsonObject("data").get("runningTool").getAsString());
+		assertFalse(running.isDone());
+
+		JsonObject forced = post(request(3, "tools/call", toolCall("get_status", new JsonObject(), true, true))).getAsJsonObject();
+		assertTrue(forced.has("result"));
+		JsonObject interrupted = running.get(5, TimeUnit.SECONDS).getAsJsonObject().getAsJsonObject("result");
+		assertTrue(interrupted.get("isError").getAsBoolean());
+
+		JsonObject next = post(request(4, "tools/call", toolCall("get_status", new JsonObject(), true, false))).getAsJsonObject();
+		assertTrue(next.has("result"), "a finished call must not keep the server busy");
+	}
+
+	private static JsonObject toolCall(String name, JsonObject args, boolean dashboard, boolean force)
+	{
+		JsonObject meta = new JsonObject();
+		meta.addProperty("openrune/dashboard", dashboard);
+		meta.addProperty("openrune/force", force);
+		JsonObject params = new JsonObject();
+		params.addProperty("name", name);
+		params.add("arguments", args);
+		params.add("_meta", meta);
+		return params;
 	}
 
 	@Test

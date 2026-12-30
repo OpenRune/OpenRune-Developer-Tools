@@ -75,7 +75,7 @@ function StatusOverview({ done, failed }) {
 
 function RecentActivity() {
 	return html`
-		<${Tile} title="Recent activity" note="The latest calls your AI made.">
+		<${Tile} title="Recent activity" note="The latest calls in the client.">
 			<ol class="feed">
 				${calls.value.slice(0, 6).map(call => html`
 					<li key=${call.key}>
@@ -93,7 +93,7 @@ function RecentActivity() {
 
 function TypesOfCalls({ count, kinds }) {
 	return html`
-		<${Tile} title="Types of calls" note="What your AI spends its calls on.">
+		<${Tile} title="Types of calls" note="What the calls are spent on.">
 			<table class="shares">
 				<thead><tr><th>Type</th><th>Distribution</th></tr></thead>
 				<tbody>

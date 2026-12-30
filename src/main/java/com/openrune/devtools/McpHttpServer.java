@@ -56,6 +56,11 @@ class McpHttpServer
 	private static final String SERVER_NAME = "openrune-devtools";
 	/** Tool-call requests are tiny; refuse huge bodies instead of buffering them. */
 	private static final int MAX_REQUEST_BYTES = 2 * 1024 * 1024;
+	/** Server-defined JSON-RPC error: another tool call is running and was left alone. */
+	private static final int BUSY = -32001;
+	/** Set in a call's _meta by the dashboard, whose calls must not cut off the AI's by accident. */
+	private static final String META_DASHBOARD = "openrune/dashboard";
+	private static final String META_FORCE = "openrune/force";
 
 	private final int port;
 	private final McpTools tools;
@@ -66,8 +71,8 @@ class McpHttpServer
 	private HttpServer server;
 	private ExecutorService executor;
 
-	/** Thread currently executing a tool call; interrupted on cancel or when a newer call arrives. */
-	private volatile Thread activeToolThread;
+	/** The tool call in progress; interrupted on cancel or when a newer call takes over. */
+	private ActiveCall activeCall;
 
 	McpHttpServer(int port, McpTools tools)
 	{
@@ -277,6 +282,14 @@ class McpHttpServer
 		{
 			return errorResponse(id, -32602, e.getMessage());
 		}
+		catch (BusyException e)
+		{
+			JsonObject response = errorResponse(id, BUSY, e.runningTool + " is running");
+			JsonObject data = new JsonObject();
+			data.addProperty("runningTool", e.runningTool);
+			response.getAsJsonObject("error").add("data", data);
+			return response;
+		}
 		catch (Exception e)
 		{
 			log.debug("MCP request failed", e);
@@ -339,10 +352,12 @@ class McpHttpServer
 				JsonObject args = params.has("arguments") && params.get("arguments").isJsonObject()
 					? params.getAsJsonObject("arguments")
 					: new JsonObject();
+				JsonObject meta = params.has("_meta") && params.get("_meta").isJsonObject()
+					? params.getAsJsonObject("_meta")
+					: new JsonObject();
+				boolean fromDashboard = isSet(meta, META_DASHBOARD);
+				ActiveCall call = claim(name, fromDashboard && !isSet(meta, META_FORCE));
 				long start = System.nanoTime();
-				// A new call preempts any stale action still sleeping from a stopped task
-				cancelActiveTool();
-				activeToolThread = Thread.currentThread();
 				JsonObject result;
 				try
 				{
@@ -359,10 +374,9 @@ class McpHttpServer
 				}
 				finally
 				{
-					activeToolThread = null;
-					Thread.interrupted(); // clear a late interrupt so it can't leak into the next request
+					release(call);
 				}
-				activityLog.record(name, args, result, (System.nanoTime() - start) / 1_000_000L);
+				activityLog.record(name, args, result, (System.nanoTime() - start) / 1_000_000L, fromDashboard);
 				return result;
 			}
 			default:
@@ -433,12 +447,37 @@ class McpHttpServer
 		respond(exchange, 200, asset.contentType, asset.content);
 	}
 
-	private void cancelActiveTool()
+	private static boolean isSet(JsonObject meta, String flag)
 	{
-		Thread active = activeToolThread;
-		if (active != null && active != Thread.currentThread() && active.isAlive())
+		return meta.has(flag) && meta.get(flag).isJsonPrimitive() && meta.get(flag).getAsBoolean();
+	}
+
+	/** Makes this thread's call the active one, preempting an action still sleeping from a stopped task. */
+	private synchronized ActiveCall claim(String tool, boolean onlyWhenIdle) throws BusyException
+	{
+		if (activeCall != null && onlyWhenIdle)
 		{
-			active.interrupt();
+			throw new BusyException(activeCall.tool);
+		}
+		cancelActiveTool();
+		activeCall = new ActiveCall(tool, Thread.currentThread());
+		return activeCall;
+	}
+
+	private synchronized void release(ActiveCall call)
+	{
+		if (activeCall == call)
+		{
+			activeCall = null;
+		}
+		Thread.interrupted(); // clear a late interrupt so it can't leak into the next request
+	}
+
+	private synchronized void cancelActiveTool()
+	{
+		if (activeCall != null)
+		{
+			activeCall.thread.interrupt();
 		}
 	}
 
@@ -480,6 +519,28 @@ class McpHttpServer
 		try (OutputStream out = exchange.getResponseBody())
 		{
 			out.write(bytes);
+		}
+	}
+
+	private static class ActiveCall
+	{
+		final String tool;
+		final Thread thread;
+
+		ActiveCall(String tool, Thread thread)
+		{
+			this.tool = tool;
+			this.thread = thread;
+		}
+	}
+
+	private static class BusyException extends Exception
+	{
+		final String runningTool;
+
+		BusyException(String runningTool)
+		{
+			this.runningTool = runningTool;
 		}
 	}
 

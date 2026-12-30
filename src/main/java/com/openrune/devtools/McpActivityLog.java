@@ -44,7 +44,7 @@ class McpActivityLog
 	private long nextId = 1;
 	private long imageBytes;
 
-	synchronized void record(String tool, JsonObject args, JsonObject result, long durationMs)
+	synchronized void record(String tool, JsonObject args, JsonObject result, long durationMs, boolean fromDashboard)
 	{
 		JsonObject entry = new JsonObject();
 		entry.addProperty("id", nextId++);
@@ -52,6 +52,7 @@ class McpActivityLog
 		entry.addProperty("tool", tool);
 		entry.add("args", args);
 		entry.addProperty("durationMs", durationMs);
+		entry.addProperty("fromDashboard", fromDashboard);
 		entry.addProperty("isError", result.has("isError") && result.get("isError").getAsBoolean());
 
 		JsonArray texts = new JsonArray();

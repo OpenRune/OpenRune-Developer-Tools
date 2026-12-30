@@ -13,13 +13,15 @@ export function PageHeader({ feature, view }) {
 				<h1>${feature.title}</h1>
 				${feature.Actions && html`<${feature.Actions} />`}
 			</div>
-			<nav class="tabs" aria-label=${`${feature.title} views`}>
-				${feature.views.map(item => html`
-					<a key=${item.id} href=${linkTo(feature, item)} aria-current=${item === view ? "page" : null}>
-						<${Icon} name=${item.icon} />${item.title}
-					</a>
-				`)}
-			</nav>
+			${feature.views.length > 1 && html`
+				<nav class="tabs" aria-label=${`${feature.title} views`}>
+					${feature.views.map(item => html`
+						<a key=${item.id} href=${linkTo(feature, item)} aria-current=${item === view ? "page" : null}>
+							<${Icon} name=${item.icon} />${item.title}
+						</a>
+					`)}
+				</nav>
+			`}
 		</header>
 	`;
 }

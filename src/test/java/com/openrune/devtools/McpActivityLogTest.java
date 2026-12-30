@@ -44,7 +44,7 @@ class McpActivityLogTest
 	{
 		for (int i = 0; i < 120; i++)
 		{
-			log.record("ping", new JsonObject(), textResult("ok " + i), 1);
+			log.record("ping", new JsonObject(), textResult("ok " + i), 1, false);
 		}
 		JsonObject payload = log.since(0);
 		assertEquals(100, payload.getAsJsonArray("entries").size());
@@ -59,7 +59,7 @@ class McpActivityLogTest
 	{
 		for (int i = 0; i < 5; i++)
 		{
-			log.record("ping", new JsonObject(), textResult("ok"), 1);
+			log.record("ping", new JsonObject(), textResult("ok"), 1, false);
 		}
 		JsonObject payload = log.since(3);
 		assertEquals(2, payload.getAsJsonArray("entries").size());
@@ -70,7 +70,7 @@ class McpActivityLogTest
 	{
 		JsonObject error = textResult("Error: nope");
 		error.addProperty("isError", true);
-		log.record("boom", new JsonObject(), error, 2);
+		log.record("boom", new JsonObject(), error, 2, false);
 		JsonObject entry = log.since(0).getAsJsonArray("entries").get(0).getAsJsonObject();
 		assertTrue(entry.get("isError").getAsBoolean());
 		assertEquals("boom", entry.get("tool").getAsString());
@@ -81,9 +81,9 @@ class McpActivityLogTest
 	{
 		// MAX_IMAGE_BYTES is 16 MiB; three 8 MiB payloads force eviction of the first.
 		String big = "A".repeat(8 * 1024 * 1024);
-		log.record("screenshot", new JsonObject(), imageResult(big), 10);
-		log.record("screenshot", new JsonObject(), imageResult(big), 10);
-		log.record("screenshot", new JsonObject(), imageResult(big), 10);
+		log.record("screenshot", new JsonObject(), imageResult(big), 10, false);
+		log.record("screenshot", new JsonObject(), imageResult(big), 10, false);
+		log.record("screenshot", new JsonObject(), imageResult(big), 10, false);
 
 		JsonArray entries = log.since(0).getAsJsonArray("entries");
 		assertEquals(3, entries.size());

@@ -128,6 +128,7 @@ function toCall(entry, startedAt) {
 			kind: kindOf(entry.tool),
 			args,
 			failed: entry.isError === true,
+			fromDashboard: entry.fromDashboard === true,
 			startedAt: endedAt - durationMs,
 			endedAt,
 			receivedAt: Date.now(),

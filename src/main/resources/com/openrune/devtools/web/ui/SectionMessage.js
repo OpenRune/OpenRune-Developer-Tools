@@ -1,7 +1,7 @@
 import { html } from "../core/html.js";
 import { Icon } from "./Icon.js";
 
-/** Tones: "danger" or "neutral". */
+/** Tones: "danger", "warning" or "neutral". */
 export function SectionMessage({ icon = "circle-alert", tone = "danger", title, children }) {
 	return html`
 		<div class="section-message" data-tone=${tone}>
