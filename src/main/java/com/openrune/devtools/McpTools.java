@@ -189,7 +189,9 @@ class McpTools
 				}
 			}
 		}
-		return def.handler.run(args);
+		JsonObject result = def.handler.run(args);
+		// Clients only read "content", so data a handler returns as it is would never reach them.
+		return result.has("content") ? result : textResult(result);
 	}
 
 	/** Registered tool names, for the dashboard filter. */
@@ -1301,23 +1303,9 @@ class McpTools
 
 	private JsonObject screenshot(JsonObject args) throws Exception
 	{
-		Rectangle crop = resolveCrop(args);
-		BufferedImage frame = captureFrame();
-		if (crop != null)
-		{
-			Rectangle clamped = crop.intersection(new Rectangle(0, 0, frame.getWidth(), frame.getHeight()));
-			if (clamped.isEmpty())
-			{
-				throw new IllegalArgumentException("Crop region " + crop + " is outside the canvas ("
-					+ frame.getWidth() + "x" + frame.getHeight() + ")");
-			}
-			frame = frame.getSubimage(clamped.x, clamped.y, clamped.width, clamped.height);
-			crop = clamped;
-		}
-
 		JsonObject image = new JsonObject();
 		image.addProperty("type", "image");
-		image.addProperty("data", pngBase64(frame));
+		image.addProperty("data", pngBase64(capture(args).image));
 		image.addProperty("mimeType", "image/png");
 
 		JsonArray content = new JsonArray();
@@ -5243,19 +5231,8 @@ class McpTools
 		String label = args.has("label") ? args.get("label").getAsString() : "default";
 		boolean rebaseline = args.has("rebaseline") && args.get("rebaseline").getAsBoolean();
 		double threshold = args.has("thresholdPct") ? args.get("thresholdPct").getAsDouble() : 0;
-		Rectangle crop = resolveCrop(args);
-		BufferedImage frame = captureFrame();
-		if (crop != null)
-		{
-			Rectangle clamped = crop.intersection(new Rectangle(0, 0, frame.getWidth(), frame.getHeight()));
-			if (clamped.isEmpty())
-			{
-				throw new IllegalArgumentException("Crop region " + crop + " is outside the canvas ("
-					+ frame.getWidth() + "x" + frame.getHeight() + ")");
-			}
-			frame = frame.getSubimage(clamped.x, clamped.y, clamped.width, clamped.height);
-			crop = clamped;
-		}
+		Capture capture = capture(args);
+		BufferedImage frame = capture.image;
 		int width = frame.getWidth();
 		int height = frame.getHeight();
 		if (width * height > MAX_BASELINE_PIXELS)
@@ -5268,10 +5245,10 @@ class McpTools
 		result.addProperty("label", label);
 		result.addProperty("width", width);
 		result.addProperty("height", height);
-		if (crop != null)
+		if (capture.isCropped)
 		{
-			result.addProperty("cropX", crop.x);
-			result.addProperty("cropY", crop.y);
+			result.addProperty("cropX", capture.area.x);
+			result.addProperty("cropY", capture.area.y);
 		}
 		ScreenBaseline baseline = screenBaselines.get(label);
 		if (rebaseline || baseline == null)
@@ -5312,17 +5289,77 @@ class McpTools
 		result.addProperty("changedPct", Math.round(pct * 1000.0) / 1000.0);
 		if (changed > 0)
 		{
+			Rectangle diff = capture.toCanvas(new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1));
 			JsonObject bbox = new JsonObject();
-			bbox.addProperty("x", minX + (crop != null ? crop.x : 0));
-			bbox.addProperty("y", minY + (crop != null ? crop.y : 0));
-			bbox.addProperty("width", maxX - minX + 1);
-			bbox.addProperty("height", maxY - minY + 1);
+			bbox.addProperty("x", diff.x);
+			bbox.addProperty("y", diff.y);
+			bbox.addProperty("width", diff.width);
+			bbox.addProperty("height", diff.height);
 			result.add("diffBounds", bbox);
 		}
 		return result;
 	}
 
 	/** Crop region shared by screenshot and compare_screenshot, or null for full canvas. */
+	/**
+	 * The frame, or the part of it the args ask for. Args and widgets use canvas coordinates, while
+	 * a frame has more pixels than the canvas under display scaling.
+	 */
+	private Capture capture(JsonObject args) throws Exception
+	{
+		Rectangle crop = resolveCrop(args);
+		BufferedImage frame = captureFrame();
+		Rectangle canvas = onClientThread(() -> new Rectangle(client.getCanvasWidth(), client.getCanvasHeight()));
+		if (canvas.isEmpty())
+		{
+			canvas = new Rectangle(frame.getWidth(), frame.getHeight());
+		}
+		if (crop == null)
+		{
+			return new Capture(frame, canvas, false);
+		}
+		Rectangle area = crop.intersection(canvas);
+		if (area.isEmpty())
+		{
+			throw new IllegalArgumentException("Crop region " + crop + " is outside the canvas ("
+				+ canvas.width + "x" + canvas.height + ")");
+		}
+		double scaleX = (double) frame.getWidth() / canvas.width;
+		double scaleY = (double) frame.getHeight() / canvas.height;
+		int left = (int) Math.round(area.x * scaleX);
+		int top = (int) Math.round(area.y * scaleY);
+		int right = Math.max(left + 1, (int) Math.round((area.x + area.width) * scaleX));
+		int bottom = Math.max(top + 1, (int) Math.round((area.y + area.height) * scaleY));
+		return new Capture(frame.getSubimage(left, top, right - left, bottom - top), area, true);
+	}
+
+	private static class Capture
+	{
+		final BufferedImage image;
+		/** The part of the canvas the image shows. */
+		final Rectangle area;
+		final boolean isCropped;
+
+		Capture(BufferedImage image, Rectangle area, boolean isCropped)
+		{
+			this.image = image;
+			this.area = area;
+			this.isCropped = isCropped;
+		}
+
+		/** Where pixels of the image lie on the canvas, rounded outwards. */
+		Rectangle toCanvas(Rectangle pixels)
+		{
+			double scaleX = (double) image.getWidth() / area.width;
+			double scaleY = (double) image.getHeight() / area.height;
+			int left = (int) Math.floor(pixels.x / scaleX);
+			int top = (int) Math.floor(pixels.y / scaleY);
+			int right = (int) Math.ceil((pixels.x + pixels.width) / scaleX);
+			int bottom = (int) Math.ceil((pixels.y + pixels.height) / scaleY);
+			return new Rectangle(area.x + left, area.y + top, right - left, bottom - top);
+		}
+	}
+
 	private Rectangle resolveCrop(JsonObject args) throws Exception
 	{
 		if (args.has("componentId"))

@@ -195,6 +195,15 @@ class McpHttpServerTest
 	}
 
 	@Test
+	void dataReturnedAsItIsStillArrivesAsContent() throws Exception
+	{
+		JsonObject params = new JsonObject();
+		params.addProperty("name", "list_friends");
+		JsonObject result = post(request(1, "tools/call", params)).getAsJsonObject().getAsJsonObject("result");
+		assertEquals("text", result.getAsJsonArray("content").get(0).getAsJsonObject().get("type").getAsString());
+	}
+
+	@Test
 	void missingToolNameIsInvalidParams() throws Exception
 	{
 		JsonObject response = post(request(1, "tools/call", new JsonObject())).getAsJsonObject();
