@@ -3,9 +3,9 @@
 Standalone sideloaded plugin for RuneLite-based clients. Runs a local MCP server
 (default `http://127.0.0.1:7780/mcp`) so AI tools like Claude can screenshot
 interfaces, inspect widgets/NPCs/objects/items, drive input (click, drag, type,
-dialogue) and read script/var/projectile/chat history. Live activity dashboard
-at `http://127.0.0.1:7780/` shows every AI tool call with args, results and
-screenshots.
+dialogue) and read script/var/projectile/chat history. A dashboard at
+`http://127.0.0.1:7780/` shows every AI tool call as it happens, and lets you run
+the tools and inspect interfaces yourself.
 
 ## Build and deploy
 
@@ -39,7 +39,7 @@ Start the client with `--developer-mode`, enable **OpenRune-DeveloperTools**,
 then connect Claude:
 
 ```
-claude mcp add --transport http flux http://127.0.0.1:7780/mcp
+claude mcp add --transport http openrune http://127.0.0.1:7780/mcp
 ```
 
 The server binds to the loopback interface only and refuses browser cross-origin
@@ -54,29 +54,84 @@ the whole server in your project's `.claude/settings.local.json`:
 ```json
 {
 	"permissions": {
-		"allow": ["mcp__flux"]
+		"allow": ["mcp__openrune"]
 	}
 }
 ```
 
 ## Dashboard
 
-While the plugin is running, `http://127.0.0.1:7780/` serves a live activity
-dashboard — open it in a browser to watch what the AI is doing in real time:
+While the plugin is running, `http://127.0.0.1:7780/` serves a dashboard with
+three pages.
 
-![Live activity dashboard](docs/dashboard.png)
+### Activity page
 
-- Every MCP tool call as it happens: tool name, arguments as chips, duration,
-  timestamp, with slow calls (>1s) and errors highlighted.
-- Results inline: JSON pretty-printed and collapsible, screenshots as thumbnails
-  with a click-to-zoom lightbox.
-- Header stats for the session: total calls, errors, average duration, live
-  connection indicator.
-- Filter by tool via dropdown, errors-only toggle, pause/resume, follow
-  (auto-scroll) and clear.
+What the AI is doing, in real time:
 
-The page polls `GET /log?after=<id>` (same port) for new entries; the server keeps
-the last 100 calls in memory, so refreshing the page replays recent history.
+![Activity page with a list of calls and the details of one](docs/dashboard.png)
+
+- **List** shows every call with its arguments, result, screenshots, duration and
+  who ran it, you or the AI. Search it, or filter by type and failures.
+- **Timeline** lays out the last minute, one row per call.
+- **Summary** shows how the calls ended, what they were spent on and which tools
+  are used most.
+- **Run again** opens a call on the tools page with its arguments filled in.
+- Pausing holds new calls back until you resume. The server keeps the last 100
+  calls in memory, so reloading the page brings recent ones back.
+
+### Tools page
+
+Every tool with a form, so you can run it without an AI:
+
+![Tools page suggesting objects around the player](docs/dashboard-tools.png)
+
+- Fields suggest what fits: NPCs, objects and items around you, ids by name
+  (type `abyssal whip` to get `4151`), the values a tool allows, and what was used
+  before. Any other value can be typed.
+- One choice can fill several fields, such as an object and the tile it stands on.
+- `wait_for` only shows the fields its condition uses.
+- A call you start never cuts off one that is still running, like an AI in the
+  middle of a `wait_for`. The page says what is running and offers to stop it.
+
+Tools run for real: `logout`, `hop_world` or `type_chat` take effect at once.
+
+### Interfaces page
+
+The interfaces open in the game, by name:
+
+![Interface inspector with a component changed live](docs/dashboard-interfaces.png)
+
+- Browse the components as a tree, or click one in the picture.
+- Change position, size, text, colour, sprite or item and see it in the client.
+  Up and down move by 1, with shift by 10. Changes stay in this client, and the
+  server may overwrite them.
+- Copy a component's symbol, such as `component.bankmain:title`, or its packed id.
+  **Copy changes** lists what you changed with old and new values.
+
+Looking around does not disturb a running call and stays out of the activity log.
+
+### Working on the dashboard
+
+The pages are plain ES modules under
+`src/main/resources/com/openrune/devtools/web/`, built on Preact, signals and htm
+from the `vendor/` folder. There is no bundler and nothing to install.
+
+To see edits with a browser refresh, make that folder available as
+`openrune-devtools/web` inside the client's directory (`~/.runelite`, or a fork's
+own) and restart the client once. On Windows, in `cmd` from the repository root:
+
+```
+mkdir %USERPROFILE%\.runelite\openrune-devtools
+mklink /J %USERPROFILE%\.runelite\openrune-devtools\web src\main\resources\com\openrune\devtools\web
+```
+
+Remove the link when you are done, or the client keeps using it over the bundled
+files.
+
+A page is a folder in `features/` plus an entry in `features/index.js`. Which
+choices the tools page offers for a field is set in `features/tools/choices.json`;
+a test fails when it names a field that no longer exists. Names of items, NPCs,
+interfaces and the like are read from RuneLite's constants by the build.
 
 ## Driving the client from a fast decision loop
 
@@ -120,7 +175,7 @@ anything by itself.
 
 | Tool | Description |
 |---|---|
-| `screenshot` | PNG of the canvas; crop to a widget (`componentId`), whole interface (`interfaceId`) or region |
+| `screenshot` | PNG of the canvas; crop to a widget (`componentId`), whole interface (`interfaceId`) or region. For crops and under display scaling a line of text says how to turn a position in the picture into canvas coordinates |
 | `get_widget` | Widget values by packed id: bounds, position, text, item, sprite, hidden, children |
 | `dump_interface` | Every component of an interface with positions/sizes/text — diff two dumps to spot layout changes |
 | `list_interfaces` | Interface ids currently loaded and visible |
@@ -154,7 +209,7 @@ anything by itself.
 
 | Tool | Description |
 |---|---|
-| `walk_to` | Click a world tile to walk there (viewport, or minimap when off-screen) |
+| `walk_to` | Click a world tile to walk there (viewport, or minimap when off-screen). It is a real click, so pick a free tile: one with an NPC or object on it triggers that instead |
 | `list_npcs` | NPCs with id, index, name, actions, location, distance, animation, facing, health |
 | `list_players` | Players with name, location, distance, animation, facing, health; local flagged |
 | `list_objects` | Scene objects (game/wall/decorative/ground) with id, name, actions, position, orientation |
@@ -263,7 +318,7 @@ listed — use `item_action`/`invoke_menu_action` for those deliberately.
 | `snapshot_state` | Store a labelled state snapshot (vitals, combat, inventory, equipment, skills, entities) |
 | `diff_state` | Diff live state against a stored snapshot — returns only changed fields |
 | `run_batch` | Execute an ordered list of tool calls in one request, per-step ok/error |
-| `compare_screenshot` | Store a screenshot region as a labelled baseline, then diff later captures — `changedPixels`, `changedPct`, `diffBounds`, `thresholdPct` pass/fail |
+| `compare_screenshot` | Store a screenshot region as a labelled baseline, then diff later captures — `changedPixels`, `changedPct`, `diffBounds` (canvas coordinates), `thresholdPct` pass/fail |
 | `get_spawn_history` | NPC spawn/despawn/transform events — boss phase changes, respawn verification |
 | `get_loot_history` | Ground-item spawned/despawned events — deterministic drop-table evidence |
 | `get_overhead_history` | NPC/player overhead text events — phase-change announcements |
