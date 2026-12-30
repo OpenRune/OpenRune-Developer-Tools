@@ -17,11 +17,16 @@ export const run = signal(null);
 
 export const findTool = name => tools.value.find(tool => tool.name === name);
 
+export const searchWords = computed(() => search.value.toLowerCase().split(/\s+/).filter(Boolean));
+
+/** Tools with every word in their name come before those that only mention some in the description. */
 export const visibleTools = computed(() => {
-	const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-	return tools.value.filter(tool =>
+	const words = searchWords.value;
+	const found = tools.value.filter(tool =>
 		(!onlyKind.value || tool.kind === onlyKind.value)
 		&& words.every(word => tool.searchText.includes(word)));
+	const isNamed = tool => words.every(word => tool.name.includes(word));
+	return words.length ? [...found.filter(isNamed), ...found.filter(tool => !isNamed(tool))] : found;
 });
 
 export const currentTool = computed(() => findTool(route.value.item) ?? visibleTools.value[0]);

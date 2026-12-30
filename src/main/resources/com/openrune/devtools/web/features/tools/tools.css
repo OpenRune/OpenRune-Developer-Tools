@@ -1,3 +1,7 @@
+.tool-list { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.tool-list .search { flex: none; }
+.tool-list .cards { flex: 1; }
+
 .tool-description { max-width: 75ch; }
 
 .tool-form { display: grid; gap: 16px; justify-items: start; }

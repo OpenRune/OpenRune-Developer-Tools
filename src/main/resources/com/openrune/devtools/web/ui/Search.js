@@ -3,7 +3,7 @@ import { html } from "../core/html.js";
 import { Icon } from "./Icon.js";
 
 /** A search field bound to a signal. The slash key jumps to it. */
-export function Search({ label, value, suggestions = [] }) {
+export function Search({ label, value, suggestions = [], onEnter }) {
 	const input = useRef(null);
 	useEffect(() => {
 		const focusOnSlash = event => {
@@ -18,7 +18,8 @@ export function Search({ label, value, suggestions = [] }) {
 		<label class="search">
 			<${Icon} name="search" />
 			<input ref=${input} type="search" list="search-suggestions" placeholder=${label} aria-label=${label}
-				value=${value.value} onInput=${event => { value.value = event.currentTarget.value; }} />
+				value=${value.value} onInput=${event => { value.value = event.currentTarget.value; }}
+				onKeyDown=${event => { if (event.key === "Enter") onEnter?.(); }} />
 			<datalist id="search-suggestions">
 				${suggestions.map(name => html`<option key=${name} value=${name} />`)}
 			</datalist>

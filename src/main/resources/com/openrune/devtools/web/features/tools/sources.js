@@ -16,9 +16,9 @@ export const SOURCES = {
 		(await Promise.all([npcs(), players()])).flat(), actor => ({ value: actor.name, note: actor.isLocal ? "You" : near(actor) }))),
 
 	objectNames: async () => inGame(byName(await objects(), object => ({ value: object.name, note: near(object) }))),
-	objectsNearby: async () => inGame((await objects()).map(object => ({
-		value: object.objectId, title: object.name, note: near(object), fill: tileOf(object),
-	}))),
+	objectsNearby: async () => inGame((await objects()).map(toObjectOption)),
+	usableObjects: async () => inGame((await objects()).filter(isUsable).map(toObjectOption)),
+	usableObjectNames: async () => inGame(byName((await objects()).filter(isUsable), object => ({ value: object.name, note: near(object) }))),
 	objects: async () => [...await SOURCES.objectsNearby(), ...await named("objects")],
 	objectOptions: async draft => inGame(optionsOf(
 		(await objects()).filter(object => matches(object, draft.objectId, object.objectId, draft.nameFilter)))),
@@ -39,14 +39,23 @@ export const SOURCES = {
 	items: async () => [...await SOURCES.inventoryItems(), ...await named("items")],
 
 	dialogueOptions: async () => inGame(((await fromGame("get_dialogue")).options ?? []).map(({ option, text }) => ({ value: option, title: text }))),
-	attackStyles: async () => inGame(((await fromGame("get_attack_style")).styles ?? []).map(({ index, name }) => ({ value: index, title: name }))),
-	spells: async () => inGame(((await fromGame("list_spells")).spells ?? []).map(({ name }) => ({ value: name }))),
+	attackStyles: async () => inGame(((await fromGame("get_attack_style")).styles ?? []).filter(({ name }) => name).map(({ index, name }) => ({ value: index, title: name }))),
+	spells: async () => inGame(byName((await fromGame("list_spells")).spells ?? [], ({ name }) => ({ value: name }))),
 	quests: async () => inGame(((await fromGame("list_quests")).quests ?? []).map(({ name, state }) => ({ value: name, note: state }))),
 	worlds: async () => inGame(((await fromGame("list_worlds")).worlds ?? []).map(({ id, activity, players: count }) => ({ value: id, title: activity, note: `${count} players` }))),
 	position: async () => {
 		const { worldX, worldY, plane } = await fromGame("get_client_state");
 		return inGame(worldX === undefined ? [] : [{ value: worldX, title: "Where you stand", note: `${worldX}, ${worldY}`, fill: { y: worldY, fromY: worldY, plane } }]);
 	},
+	/** Tiles worth going to. */
+	places: async () => {
+		const found = await Promise.all([npcs(), players(), objects().then(all => all.filter(isUsable)), groundItems()]);
+		const others = found.flat().filter(thing => thing.name && !thing.isLocal && thing.worldX !== undefined);
+		return inGame(others.sort((a, b) => a.distance - b.distance).map(thing => ({
+			value: thing.worldX, title: thing.name, note: whereabouts(thing), fill: tileOf(thing),
+		})), "Around you");
+	},
+	tiles: async () => [...await SOURCES.position(), ...await SOURCES.places()],
 
 	interfaces: async () => {
 		const [names, open] = await Promise.all([loadNames("interfaces"), openInterfaces()]);
@@ -91,7 +100,7 @@ const BANK = 95;
 
 const npcs = async () => (await fromGame("list_npcs", { maxResults: 200 })).npcs ?? [];
 const players = async () => (await fromGame("list_players", { maxResults: 200 })).players ?? [];
-const objects = async () => ((await fromGame("list_objects", { maxResults: 300 })).objects ?? []).filter(({ name }) => name);
+const objects = async () => ((await fromGame("list_objects", { maxResults: 1000 })).objects ?? []).filter(({ name }) => name);
 const groundItems = async () => (await fromGame("list_ground_items", { maxResults: 200 })).items ?? [];
 const container = async inventoryId => ((await fromGame("get_inventory", { inventoryId })).items ?? []).filter(({ itemId }) => itemId >= 0);
 const openInterfaces = async () => (await fromGame("list_interfaces")).visibleInterfaceIds ?? [];
@@ -114,6 +123,9 @@ async function namedOptions(list) {
 }
 
 const near = ({ distance }) => distance === undefined ? undefined : distance === 1 ? "1 tile away" : `${distance} tiles away`;
+const whereabouts = thing => `${near(thing)}, ${thing.worldX}, ${thing.worldY}`;
+const isUsable = ({ actions }) => actions?.length > 0;
+const toObjectOption = object => ({ value: object.objectId, title: object.name, note: whereabouts(object), fill: tileOf(object) });
 const tileOf = ({ worldX, worldY, plane }) => ({ x: worldX, y: worldY, plane });
 
 /** The nearest of several things with the same name, which is also the one the tools pick. */

@@ -41,6 +41,8 @@ import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -51,6 +53,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -212,7 +215,7 @@ class McpTools
 		// ---- inspection ----
 
 		register("screenshot",
-			"Capture a PNG of the game canvas. No args = full canvas. Crop with componentId (single widget), interfaceId (whole interface, tight), or x/y/width/height (region).",
+			"Capture a PNG of the game canvas. No args = full canvas. Crop with componentId (single widget), interfaceId (whole interface, tight), or x/y/width/height (region). When positions in the picture differ from canvas coordinates, a line of text says how to convert them.",
 			schema(props(
 				"componentId", "integer", "Packed component id to crop to (interfaceId << 16 | childId)",
 				"childIndex", "integer", "Dynamic child index of componentId to crop to",
@@ -1303,13 +1306,22 @@ class McpTools
 
 	private JsonObject screenshot(JsonObject args) throws Exception
 	{
+		Capture capture = capture(args);
 		JsonObject image = new JsonObject();
 		image.addProperty("type", "image");
-		image.addProperty("data", pngBase64(capture(args).image));
+		image.addProperty("data", pngBase64(capture.image));
 		image.addProperty("mimeType", "image/png");
 
 		JsonArray content = new JsonArray();
 		content.add(image);
+		String conversion = capture.describeConversion();
+		if (conversion != null)
+		{
+			JsonObject text = new JsonObject();
+			text.addProperty("type", "text");
+			text.addProperty("text", conversion);
+			content.add(text);
+		}
 		JsonObject result = new JsonObject();
 		result.add("content", content);
 		return result;
@@ -5345,6 +5357,23 @@ class McpTools
 			this.image = image;
 			this.area = area;
 			this.isCropped = isCropped;
+		}
+
+		/** How to get from a position in the image to the canvas, or null when they are the same. */
+		String describeConversion()
+		{
+			String x = conversion("x", area.x, (double) image.getWidth() / area.width);
+			String y = conversion("y", area.y, (double) image.getHeight() / area.height);
+			return "x".equals(x) && "y".equals(y) ? null
+				: "For click, hover, get_widget_at and other canvas coordinates convert a position x,y in this picture: "
+					+ "canvasX = " + x + ", canvasY = " + y;
+		}
+
+		private static String conversion(String position, int offset, double scale)
+		{
+			String rounded = new DecimalFormat("0.##", DecimalFormatSymbols.getInstance(Locale.ROOT)).format(scale);
+			String unscaled = "1".equals(rounded) ? position : position + " / " + rounded;
+			return offset == 0 ? unscaled : offset + " + " + unscaled;
 		}
 
 		/** Where pixels of the image lie on the canvas, rounded outwards. */

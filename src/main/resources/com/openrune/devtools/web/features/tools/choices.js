@@ -56,11 +56,16 @@ const toOption = ([value, title]) => ({ value, title });
 
 const conditionOptions = () => Object.entries(choices.value.conditions).map(([value, { title }]) => ({ value, title }));
 
+/** Values of earlier calls. An x is no use without its y, so a tile is offered as a whole. */
 function recentValues(tool, field) {
-	const values = new Set();
-	for (const call of calls.value) {
-		if (call.tool === tool.name && call.args[field.name] !== undefined) values.add(toText(call.args[field.name]));
-		if (values.size === RECENT) break;
+	const options = new Map();
+	for (const { tool: name, args } of calls.value) {
+		if (name !== tool.name || args[field.name] === undefined) continue;
+		const value = toText(args[field.name]);
+		const isTile = field.name === "x" && args.y !== undefined;
+		const option = isTile ? { value, title: `${args.x}, ${args.y}`, fill: { y: args.y, plane: args.plane } } : { value };
+		if (!options.has(option.title ?? value)) options.set(option.title ?? value, option);
+		if (options.size === RECENT) break;
 	}
-	return [...values].map(value => ({ value }));
+	return [...options.values()];
 }

@@ -1,5 +1,6 @@
 package com.openrune.devtools;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.awt.Color;
 import java.awt.Graphics2D;
@@ -22,6 +23,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -109,6 +111,25 @@ class ScreenshotCropTest
 
 		assertEquals(frame.getWidth(), picture.getWidth());
 		assertEquals(frame.getHeight(), picture.getHeight());
+	}
+
+	@Test
+	void saysHowToConvertPositionsWhenTheyDiffer() throws Exception
+	{
+		frame = frameWithButton(1.5, Color.RED);
+		assertTrue(conversion(new JsonObject()).endsWith("canvasX = x / 1.5, canvasY = y / 1.5"));
+		assertTrue(conversion(region(250, 200, 260, 140)).endsWith("canvasX = 250 + x / 1.5, canvasY = 200 + y / 1.5"));
+
+		frame = frameWithButton(1, Color.RED);
+		assertTrue(conversion(region(250, 200, 260, 140)).endsWith("canvasX = 250 + x, canvasY = 200 + y"));
+		assertNull(conversion(new JsonObject()));
+	}
+
+	private String conversion(JsonObject args) throws Exception
+	{
+		JsonArray content = tools.callTool("screenshot", args).getAsJsonArray("content");
+		assertEquals("image", content.get(0).getAsJsonObject().get("type").getAsString());
+		return content.size() > 1 ? content.get(1).getAsJsonObject().get("text").getAsString() : null;
 	}
 
 	@Test
