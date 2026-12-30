@@ -11,9 +11,12 @@ import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
@@ -192,6 +195,15 @@ class McpHttpServerTest
 	}
 
 	@Test
+	void dataReturnedAsItIsStillArrivesAsContent() throws Exception
+	{
+		JsonObject params = new JsonObject();
+		params.addProperty("name", "list_friends");
+		JsonObject result = post(request(1, "tools/call", params)).getAsJsonObject().getAsJsonObject("result");
+		assertEquals("text", result.getAsJsonArray("content").get(0).getAsJsonObject().get("type").getAsString());
+	}
+
+	@Test
 	void missingToolNameIsInvalidParams() throws Exception
 	{
 		JsonObject response = post(request(1, "tools/call", new JsonObject())).getAsJsonObject();
@@ -318,10 +330,95 @@ class McpHttpServerTest
 			.getAsJsonObject();
 		conn.disconnect();
 		assertEquals("openrune-devtools", payload.get("server").getAsString());
+		assertTrue(payload.get("startedAt").getAsLong() > 0);
 		assertTrue(payload.getAsJsonArray("tools").size() > 0);
 		assertEquals(1, payload.getAsJsonArray("entries").size());
 		assertTrue(payload.getAsJsonArray("entries").get(0).getAsJsonObject()
 			.get("isError").getAsBoolean());
+	}
+
+	@Test
+	void dashboardCallsLeaveARunningCallAloneUnlessForced() throws Exception
+	{
+		JsonObject args = new JsonObject();
+		args.addProperty("condition", "game_state");
+		args.addProperty("state", "LOGGED_IN");
+		args.addProperty("timeoutMs", 20_000);
+		CompletableFuture<JsonElement> running = CompletableFuture.supplyAsync(() ->
+		{
+			try
+			{
+				return post(request(1, "tools/call", toolCall("wait_for", args, false, false)));
+			}
+			catch (IOException e)
+			{
+				throw new UncheckedIOException(e);
+			}
+		});
+
+		JsonObject refused = post(request(2, "tools/call", toolCall("get_status", new JsonObject(), true, false))).getAsJsonObject();
+		for (int i = 0; i < 100 && !refused.has("error"); i++)
+		{
+			refused = post(request(2, "tools/call", toolCall("get_status", new JsonObject(), true, false))).getAsJsonObject();
+		}
+		assertEquals("wait_for", refused.getAsJsonObject("error").getAsJsonObject("data").get("runningTool").getAsString());
+		assertFalse(running.isDone());
+
+		JsonObject beside = toolCall("get_client_state", new JsonObject(), true, false);
+		beside.getAsJsonObject("_meta").addProperty("openrune/quiet", true);
+		assertTrue(post(request(5, "tools/call", beside)).getAsJsonObject().has("result"));
+		assertFalse(running.isDone(), "an instant tool must not cut off the running call");
+
+		JsonObject forced = post(request(3, "tools/call", toolCall("get_status", new JsonObject(), true, true))).getAsJsonObject();
+		assertTrue(forced.has("result"));
+		JsonObject interrupted = running.get(5, TimeUnit.SECONDS).getAsJsonObject().getAsJsonObject("result");
+		assertTrue(interrupted.get("isError").getAsBoolean());
+
+		JsonObject next = post(request(4, "tools/call", toolCall("get_status", new JsonObject(), true, false))).getAsJsonObject();
+		assertTrue(next.has("result"), "a finished call must not keep the server busy");
+	}
+
+	@Test
+	void onlyTheDashboardCanStayOutOfTheLog() throws Exception
+	{
+		for (boolean dashboard : new boolean[]{true, false})
+		{
+			JsonObject call = toolCall("get_client_state", new JsonObject(), dashboard, false);
+			call.getAsJsonObject("_meta").addProperty("openrune/quiet", true);
+			post(request(1, "tools/call", call));
+		}
+		HttpURLConnection conn = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/log").openConnection();
+		JsonArray entries = new JsonParser()
+			.parse(new String(conn.getInputStream().readAllBytes(), StandardCharsets.UTF_8))
+			.getAsJsonObject().getAsJsonArray("entries");
+		conn.disconnect();
+		assertEquals(1, entries.size());
+		assertFalse(entries.get(0).getAsJsonObject().get("fromDashboard").getAsBoolean());
+	}
+
+	private static JsonObject toolCall(String name, JsonObject args, boolean dashboard, boolean force)
+	{
+		JsonObject meta = new JsonObject();
+		meta.addProperty("openrune/dashboard", dashboard);
+		meta.addProperty("openrune/force", force);
+		JsonObject params = new JsonObject();
+		params.addProperty("name", name);
+		params.add("arguments", args);
+		params.add("_meta", meta);
+		return params;
+	}
+
+	@Test
+	void servesTheDashboardAndRejectsUnknownFiles() throws Exception
+	{
+		HttpURLConnection page = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/").openConnection();
+		assertEquals(200, page.getResponseCode());
+		assertEquals("text/html; charset=utf-8", page.getContentType());
+		assertEquals("no-store", page.getHeaderField("Cache-Control"));
+		page.disconnect();
+		HttpURLConnection missing = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/nope.js").openConnection();
+		assertEquals(404, missing.getResponseCode());
+		missing.disconnect();
 	}
 
 	@Test

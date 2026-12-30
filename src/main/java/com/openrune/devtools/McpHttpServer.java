@@ -33,12 +33,13 @@ import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import lombok.extern.slf4j.Slf4j;
@@ -56,22 +57,44 @@ class McpHttpServer
 	private static final String SERVER_NAME = "openrune-devtools";
 	/** Tool-call requests are tiny; refuse huge bodies instead of buffering them. */
 	private static final int MAX_REQUEST_BYTES = 2 * 1024 * 1024;
+	/** Server-defined JSON-RPC error: another tool call is running and was left alone. */
+	private static final int BUSY = -32001;
+	/** Set in a call's _meta by the dashboard, whose calls must not cut off the AI's by accident. */
+	private static final String META_DASHBOARD = "openrune/dashboard";
+	private static final String META_FORCE = "openrune/force";
+	/** Keeps the dashboard's own background reads out of the activity log. */
+	private static final String META_QUIET = "openrune/quiet";
+	/**
+	 * Single client-thread passes without game input. The dashboard may run these beside a call
+	 * that is still waiting; everything else has to wait its turn.
+	 */
+	private static final Set<String> INSTANT_TOOLS = Set.of(
+		"dump_interface", "get_attack_style", "get_client_state", "get_dialogue", "get_inventory",
+		"list_ground_items", "list_interfaces", "list_npcs", "list_objects", "list_players", "list_quests",
+		"list_shop", "list_spells", "list_worlds", "screenshot", "set_widget");
 
 	private final int port;
 	private final McpTools tools;
+	private final WebAssets webAssets;
 	private final McpActivityLog activityLog = new McpActivityLog();
 	private final long startedAt = System.currentTimeMillis();
 
 	private HttpServer server;
 	private ExecutorService executor;
 
-	/** Thread currently executing a tool call; interrupted on cancel or when a newer call arrives. */
-	private volatile Thread activeToolThread;
+	/** The tool call in progress; interrupted on cancel or when a newer call takes over. */
+	private ActiveCall activeCall;
 
 	McpHttpServer(int port, McpTools tools)
 	{
+		this(port, tools, null);
+	}
+
+	McpHttpServer(int port, McpTools tools, Path webFolder)
+	{
 		this.port = port;
 		this.tools = tools;
+		this.webAssets = new WebAssets(webFolder);
 	}
 
 	void start() throws IOException
@@ -88,6 +111,10 @@ class McpHttpServer
 		server.createContext("/log", this::handleLog);
 		server.createContext("/", this::handleDashboard);
 		server.start();
+		if (webAssets.folder() != null)
+		{
+			log.info("Serving the dashboard from {} instead of the bundled files", webAssets.folder());
+		}
 	}
 
 	void stop()
@@ -266,6 +293,14 @@ class McpHttpServer
 		{
 			return errorResponse(id, -32602, e.getMessage());
 		}
+		catch (BusyException e)
+		{
+			JsonObject response = errorResponse(id, BUSY, e.runningTool + " is running");
+			JsonObject data = new JsonObject();
+			data.addProperty("runningTool", e.runningTool);
+			response.getAsJsonObject("error").add("data", data);
+			return response;
+		}
 		catch (Exception e)
 		{
 			log.debug("MCP request failed", e);
@@ -328,10 +363,13 @@ class McpHttpServer
 				JsonObject args = params.has("arguments") && params.get("arguments").isJsonObject()
 					? params.getAsJsonObject("arguments")
 					: new JsonObject();
+				JsonObject meta = params.has("_meta") && params.get("_meta").isJsonObject()
+					? params.getAsJsonObject("_meta")
+					: new JsonObject();
+				boolean fromDashboard = isSet(meta, META_DASHBOARD);
+				boolean besideOthers = fromDashboard && INSTANT_TOOLS.contains(name);
+				ActiveCall call = besideOthers ? null : claim(name, fromDashboard && !isSet(meta, META_FORCE));
 				long start = System.nanoTime();
-				// A new call preempts any stale action still sleeping from a stopped task
-				cancelActiveTool();
-				activeToolThread = Thread.currentThread();
 				JsonObject result;
 				try
 				{
@@ -348,10 +386,15 @@ class McpHttpServer
 				}
 				finally
 				{
-					activeToolThread = null;
-					Thread.interrupted(); // clear a late interrupt so it can't leak into the next request
+					if (call != null)
+					{
+						release(call);
+					}
 				}
-				activityLog.record(name, args, result, (System.nanoTime() - start) / 1_000_000L);
+				if (!fromDashboard || !isSet(meta, META_QUIET))
+				{
+					activityLog.record(name, args, result, (System.nanoTime() - start) / 1_000_000L, fromDashboard);
+				}
 				return result;
 			}
 			default:
@@ -386,6 +429,7 @@ class McpHttpServer
 			payload.add("tools", tools.toolNames());
 			payload.addProperty("server", SERVER_NAME);
 			payload.addProperty("version", serverVersion());
+			payload.addProperty("startedAt", startedAt);
 			payload.addProperty("uptimeMs", System.currentTimeMillis() - startedAt);
 			respond(exchange, 200, GSON.toJson(payload));
 		}
@@ -404,36 +448,54 @@ class McpHttpServer
 
 	private void handleDashboard(HttpExchange exchange) throws IOException
 	{
-		String path = exchange.getRequestURI().getPath();
-		if (!"/".equals(path) && !"/index.html".equals(path))
+		if (!"GET".equals(exchange.getRequestMethod()))
+		{
+			respond(exchange, 405, "{\"error\":\"GET only\"}");
+			return;
+		}
+		WebAssets.Asset asset = webAssets.find(exchange.getRequestURI().getPath());
+		if (asset == null)
 		{
 			respond(exchange, 404, "{\"error\":\"not found\"}");
 			return;
 		}
-		byte[] html;
-		try (InputStream in = McpHttpServer.class.getResourceAsStream("dashboard.html"))
-		{
-			if (in == null)
-			{
-				respond(exchange, 500, "{\"error\":\"dashboard.html resource missing\"}");
-				return;
-			}
-			html = in.readAllBytes();
-		}
-		exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
-		exchange.sendResponseHeaders(200, html.length);
-		try (OutputStream out = exchange.getResponseBody())
-		{
-			out.write(html);
-		}
+		// An updated plugin must never run against a browser-cached older script.
+		exchange.getResponseHeaders().set("Cache-Control", "no-store");
+		exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+		respond(exchange, 200, asset.contentType, asset.content);
 	}
 
-	private void cancelActiveTool()
+	private static boolean isSet(JsonObject meta, String flag)
 	{
-		Thread active = activeToolThread;
-		if (active != null && active != Thread.currentThread() && active.isAlive())
+		return meta.has(flag) && meta.get(flag).isJsonPrimitive() && meta.get(flag).getAsBoolean();
+	}
+
+	/** Makes this thread's call the active one, preempting an action still sleeping from a stopped task. */
+	private synchronized ActiveCall claim(String tool, boolean onlyWhenIdle) throws BusyException
+	{
+		if (activeCall != null && onlyWhenIdle)
 		{
-			active.interrupt();
+			throw new BusyException(activeCall.tool);
+		}
+		cancelActiveTool();
+		activeCall = new ActiveCall(tool, Thread.currentThread());
+		return activeCall;
+	}
+
+	private synchronized void release(ActiveCall call)
+	{
+		if (activeCall == call)
+		{
+			activeCall = null;
+		}
+		Thread.interrupted(); // clear a late interrupt so it can't leak into the next request
+	}
+
+	private synchronized void cancelActiveTool()
+	{
+		if (activeCall != null)
+		{
+			activeCall.thread.interrupt();
 		}
 	}
 
@@ -464,12 +526,39 @@ class McpHttpServer
 
 	private static void respond(HttpExchange exchange, int status, String body) throws IOException
 	{
-		byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-		exchange.getResponseHeaders().set("Content-Type", "application/json");
+		respond(exchange, status, "application/json", body.getBytes(StandardCharsets.UTF_8));
+	}
+
+	private static void respond(HttpExchange exchange, int status, String contentType, byte[] bytes)
+		throws IOException
+	{
+		exchange.getResponseHeaders().set("Content-Type", contentType);
 		exchange.sendResponseHeaders(status, bytes.length);
 		try (OutputStream out = exchange.getResponseBody())
 		{
 			out.write(bytes);
+		}
+	}
+
+	private static class ActiveCall
+	{
+		final String tool;
+		final Thread thread;
+
+		ActiveCall(String tool, Thread thread)
+		{
+			this.tool = tool;
+			this.thread = thread;
+		}
+	}
+
+	private static class BusyException extends Exception
+	{
+		final String runningTool;
+
+		BusyException(String runningTool)
+		{
+			this.runningTool = runningTool;
 		}
 	}
 

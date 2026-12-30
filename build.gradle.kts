@@ -1,3 +1,5 @@
+import java.net.URLClassLoader
+
 plugins {
     java
 }
@@ -52,6 +54,71 @@ dependencies {
     testImplementation("org.mockito:mockito-core:5.11.0")
     testImplementation("com.google.code.gson:gson:2.10.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+// The dashboard offers names for ids and lists of allowed values. RuneLite only has them as constants
+// and enums, so they are read out here rather than in the plugin, which must not use reflection.
+val gameNames = tasks.register("gameNames") {
+    val classpath = configurations.compileClasspath
+    val output = layout.buildDirectory.dir("generated/gameNames")
+    inputs.files(classpath)
+    outputs.dir(output)
+    doLast {
+        val folder = output.get().dir("com/openrune/devtools/web/names").asFile.apply { mkdirs() }
+        fun write(name: String, content: Any) = File(folder, "$name.json").writeText(groovy.json.JsonOutput.toJson(content))
+        fun snake(name: String) = name.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase()
+        fun constants(type: Class<*>) = type.fields.filter { it.type == Int::class.java }
+            .map { it.isAccessible = true; it.name.lowercase() to it.getInt(null) }
+
+        URLClassLoader(classpath.get().map { it.toURI().toURL() }.toTypedArray()).use { loader ->
+            fun load(name: String): Class<*>? = try {
+                loader.loadClass("net.runelite.api.$name")
+            } catch (e: ClassNotFoundException) {
+                logger.warn("The client has no $name, the dashboard will do without its names")
+                null
+            }
+
+            val lists = mapOf(
+                "items" to "ItemID", "npcs" to "NpcID", "objects" to "ObjectID", "animations" to "AnimationID",
+                "spotanims" to "SpotanimID", "varbits" to "VarbitID", "varps" to "VarPlayerID",
+                "varclients" to "VarClientID", "inventories" to "InventoryID", "sprites" to "SpriteID",
+            )
+            for ((list, type) in lists) {
+                val ids = load("gameval.$type")
+                val names = ids?.let { constants(it) }.orEmpty().toMutableList()
+                // Sprites come in sheets: one class per sheet with a constant per frame.
+                if (type == "SpriteID") ids?.classes?.forEach { sheet ->
+                    names += constants(sheet).map { (name, id) -> "${snake(sheet.simpleName)}:${name.removePrefix("_")}" to id }
+                }
+                write(list, names.associate { (name, id) -> id.toString() to name })
+            }
+
+            val interfaces = load("gameval.InterfaceID")
+            val components = interfaces?.classes.orEmpty().flatMap { constants(it) }.groupBy { (_, packed) -> packed ushr 16 }
+            write("interfaces", interfaces?.let { constants(it) }.orEmpty().associate { (name, id) ->
+                id.toString() to mapOf(
+                    "name" to name,
+                    "components" to components[id].orEmpty().associate { (part, packed) -> (packed and 0xffff).toString() to part },
+                )
+            })
+
+            write("dbtables", load("gameval.DBTableID")?.classes.orEmpty().associate { table ->
+                val (ids, columns) = constants(table).partition { (name, _) -> name == "id" }
+                ids.single().second.toString() to mapOf(
+                    "name" to snake(table.simpleName),
+                    "columns" to columns.associate { (name, index) -> index.toString() to name.removePrefix("col_") },
+                )
+            })
+
+            write("enums", listOf("ChatMessageType", "GameState", "MenuAction", "Prayer", "Skill").associateWith { type ->
+                load(type)?.enumConstants.orEmpty().map { (it as Enum<*>).name }
+            })
+        }
+    }
+}
+
+sourceSets.main {
+    resources.srcDir(gameNames)
 }
 
 tasks.jar {
