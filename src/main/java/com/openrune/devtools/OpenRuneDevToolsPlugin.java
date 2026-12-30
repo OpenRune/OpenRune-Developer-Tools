@@ -98,6 +98,7 @@ import net.runelite.api.events.WallObjectSpawned;
 import net.runelite.api.events.WidgetClosed;
 import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.events.WorldChanged;
+import net.runelite.client.RuneLite;
 import net.runelite.client.callback.ClientThread;
 import okhttp3.OkHttpClient;
 import net.runelite.client.config.ConfigManager;
@@ -783,7 +784,8 @@ public class OpenRuneDevToolsPlugin extends Plugin
 	private void startServer() throws Exception
 	{
 		McpHttpServer started = new McpHttpServer(config.port(),
-			new McpTools(client, clientThread, drawManager, recorder, markerOverlay));
+			new McpTools(client, clientThread, drawManager, recorder, markerOverlay),
+			RuneLite.RUNELITE_DIR.toPath().resolve("openrune-devtools").resolve("web"));
 		started.start();
 		server = started;
 		log.info("MCP server listening on http://127.0.0.1:{}/mcp", config.port());

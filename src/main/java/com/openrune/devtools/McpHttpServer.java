@@ -33,11 +33,11 @@ import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -59,6 +59,7 @@ class McpHttpServer
 
 	private final int port;
 	private final McpTools tools;
+	private final WebAssets webAssets;
 	private final McpActivityLog activityLog = new McpActivityLog();
 	private final long startedAt = System.currentTimeMillis();
 
@@ -70,8 +71,14 @@ class McpHttpServer
 
 	McpHttpServer(int port, McpTools tools)
 	{
+		this(port, tools, null);
+	}
+
+	McpHttpServer(int port, McpTools tools, Path webFolder)
+	{
 		this.port = port;
 		this.tools = tools;
+		this.webAssets = new WebAssets(webFolder);
 	}
 
 	void start() throws IOException
@@ -88,6 +95,10 @@ class McpHttpServer
 		server.createContext("/log", this::handleLog);
 		server.createContext("/", this::handleDashboard);
 		server.start();
+		if (webAssets.folder() != null)
+		{
+			log.info("Serving the dashboard from {} instead of the bundled files", webAssets.folder());
+		}
 	}
 
 	void stop()
@@ -386,6 +397,7 @@ class McpHttpServer
 			payload.add("tools", tools.toolNames());
 			payload.addProperty("server", SERVER_NAME);
 			payload.addProperty("version", serverVersion());
+			payload.addProperty("startedAt", startedAt);
 			payload.addProperty("uptimeMs", System.currentTimeMillis() - startedAt);
 			respond(exchange, 200, GSON.toJson(payload));
 		}
@@ -404,28 +416,21 @@ class McpHttpServer
 
 	private void handleDashboard(HttpExchange exchange) throws IOException
 	{
-		String path = exchange.getRequestURI().getPath();
-		if (!"/".equals(path) && !"/index.html".equals(path))
+		if (!"GET".equals(exchange.getRequestMethod()))
+		{
+			respond(exchange, 405, "{\"error\":\"GET only\"}");
+			return;
+		}
+		WebAssets.Asset asset = webAssets.find(exchange.getRequestURI().getPath());
+		if (asset == null)
 		{
 			respond(exchange, 404, "{\"error\":\"not found\"}");
 			return;
 		}
-		byte[] html;
-		try (InputStream in = McpHttpServer.class.getResourceAsStream("dashboard.html"))
-		{
-			if (in == null)
-			{
-				respond(exchange, 500, "{\"error\":\"dashboard.html resource missing\"}");
-				return;
-			}
-			html = in.readAllBytes();
-		}
-		exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
-		exchange.sendResponseHeaders(200, html.length);
-		try (OutputStream out = exchange.getResponseBody())
-		{
-			out.write(html);
-		}
+		// An updated plugin must never run against a browser-cached older script.
+		exchange.getResponseHeaders().set("Cache-Control", "no-store");
+		exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+		respond(exchange, 200, asset.contentType, asset.content);
 	}
 
 	private void cancelActiveTool()
@@ -464,8 +469,13 @@ class McpHttpServer
 
 	private static void respond(HttpExchange exchange, int status, String body) throws IOException
 	{
-		byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-		exchange.getResponseHeaders().set("Content-Type", "application/json");
+		respond(exchange, status, "application/json", body.getBytes(StandardCharsets.UTF_8));
+	}
+
+	private static void respond(HttpExchange exchange, int status, String contentType, byte[] bytes)
+		throws IOException
+	{
+		exchange.getResponseHeaders().set("Content-Type", contentType);
 		exchange.sendResponseHeaders(status, bytes.length);
 		try (OutputStream out = exchange.getResponseBody())
 		{

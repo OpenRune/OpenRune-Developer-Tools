@@ -318,10 +318,24 @@ class McpHttpServerTest
 			.getAsJsonObject();
 		conn.disconnect();
 		assertEquals("openrune-devtools", payload.get("server").getAsString());
+		assertTrue(payload.get("startedAt").getAsLong() > 0);
 		assertTrue(payload.getAsJsonArray("tools").size() > 0);
 		assertEquals(1, payload.getAsJsonArray("entries").size());
 		assertTrue(payload.getAsJsonArray("entries").get(0).getAsJsonObject()
 			.get("isError").getAsBoolean());
+	}
+
+	@Test
+	void servesTheDashboardAndRejectsUnknownFiles() throws Exception
+	{
+		HttpURLConnection page = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/").openConnection();
+		assertEquals(200, page.getResponseCode());
+		assertEquals("text/html; charset=utf-8", page.getContentType());
+		assertEquals("no-store", page.getHeaderField("Cache-Control"));
+		page.disconnect();
+		HttpURLConnection missing = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/nope.js").openConnection();
+		assertEquals(404, missing.getResponseCode());
+		missing.disconnect();
 	}
 
 	@Test
