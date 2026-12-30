@@ -17,6 +17,7 @@ class WebAssets
 	private static final Map<String, String> CONTENT_TYPES = Map.of(
 		"html", "text/html; charset=utf-8",
 		"js", "text/javascript; charset=utf-8",
+		"json", "application/json",
 		"css", "text/css; charset=utf-8",
 		"svg", "image/svg+xml",
 		"png", "image/png",
@@ -54,12 +55,12 @@ class WebAssets
 		return content != null ? new Asset(contentType, content) : null;
 	}
 
+	/** Files missing from the folder on disk come from the jar, as some are made by the build. */
 	private byte[] read(String path) throws IOException
 	{
-		if (folder != null)
+		if (folder != null && Files.isRegularFile(folder.resolve(path)))
 		{
-			Path file = folder.resolve(path);
-			return Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
+			return Files.readAllBytes(folder.resolve(path));
 		}
 		try (InputStream in = WebAssets.class.getResourceAsStream("web/" + path))
 		{

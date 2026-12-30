@@ -39,6 +39,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import lombok.extern.slf4j.Slf4j;
@@ -61,6 +62,16 @@ class McpHttpServer
 	/** Set in a call's _meta by the dashboard, whose calls must not cut off the AI's by accident. */
 	private static final String META_DASHBOARD = "openrune/dashboard";
 	private static final String META_FORCE = "openrune/force";
+	/** Keeps the dashboard's own background reads out of the activity log. */
+	private static final String META_QUIET = "openrune/quiet";
+	/**
+	 * Single client-thread passes without game input. The dashboard may run these beside a call
+	 * that is still waiting; everything else has to wait its turn.
+	 */
+	private static final Set<String> INSTANT_TOOLS = Set.of(
+		"dump_interface", "get_attack_style", "get_client_state", "get_dialogue", "get_inventory",
+		"list_ground_items", "list_interfaces", "list_npcs", "list_objects", "list_players", "list_quests",
+		"list_shop", "list_spells", "list_worlds", "screenshot", "set_widget");
 
 	private final int port;
 	private final McpTools tools;
@@ -356,7 +367,8 @@ class McpHttpServer
 					? params.getAsJsonObject("_meta")
 					: new JsonObject();
 				boolean fromDashboard = isSet(meta, META_DASHBOARD);
-				ActiveCall call = claim(name, fromDashboard && !isSet(meta, META_FORCE));
+				boolean besideOthers = fromDashboard && INSTANT_TOOLS.contains(name);
+				ActiveCall call = besideOthers ? null : claim(name, fromDashboard && !isSet(meta, META_FORCE));
 				long start = System.nanoTime();
 				JsonObject result;
 				try
@@ -374,9 +386,15 @@ class McpHttpServer
 				}
 				finally
 				{
-					release(call);
+					if (call != null)
+					{
+						release(call);
+					}
 				}
-				activityLog.record(name, args, result, (System.nanoTime() - start) / 1_000_000L, fromDashboard);
+				if (!fromDashboard || !isSet(meta, META_QUIET))
+				{
+					activityLog.record(name, args, result, (System.nanoTime() - start) / 1_000_000L, fromDashboard);
+				}
 				return result;
 			}
 			default:

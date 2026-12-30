@@ -1257,6 +1257,7 @@ class McpTools
 				"objectId", "integer", "object_spawn/despawn: object id to match",
 				"objectName", "string", "object_spawn/despawn: object name substring",
 				"gfxId", "integer", "gfx: graphics object id to match",
+				"itemName", "string", "loot: item name substring (default any)",
 				"source", "string", "interacting: source actor name substring",
 				"target", "string", "interacting: target actor name substring"),
 				"condition"),
@@ -7353,6 +7354,15 @@ class McpTools
 		o.addProperty("originalY", w.getOriginalY());
 		o.addProperty("width", w.getWidth());
 		o.addProperty("height", w.getHeight());
+		// Differs when the size is relative to the parent; set_widget changes the original size.
+		if (w.getOriginalWidth() != w.getWidth())
+		{
+			o.addProperty("originalWidth", w.getOriginalWidth());
+		}
+		if (w.getOriginalHeight() != w.getHeight())
+		{
+			o.addProperty("originalHeight", w.getOriginalHeight());
+		}
 		o.addProperty("hidden", w.isHidden());
 		if (w.isSelfHidden())
 		{

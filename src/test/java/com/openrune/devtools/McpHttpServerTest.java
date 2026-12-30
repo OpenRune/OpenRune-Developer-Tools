@@ -355,6 +355,11 @@ class McpHttpServerTest
 		assertEquals("wait_for", refused.getAsJsonObject("error").getAsJsonObject("data").get("runningTool").getAsString());
 		assertFalse(running.isDone());
 
+		JsonObject beside = toolCall("get_client_state", new JsonObject(), true, false);
+		beside.getAsJsonObject("_meta").addProperty("openrune/quiet", true);
+		assertTrue(post(request(5, "tools/call", beside)).getAsJsonObject().has("result"));
+		assertFalse(running.isDone(), "an instant tool must not cut off the running call");
+
 		JsonObject forced = post(request(3, "tools/call", toolCall("get_status", new JsonObject(), true, true))).getAsJsonObject();
 		assertTrue(forced.has("result"));
 		JsonObject interrupted = running.get(5, TimeUnit.SECONDS).getAsJsonObject().getAsJsonObject("result");
@@ -362,6 +367,24 @@ class McpHttpServerTest
 
 		JsonObject next = post(request(4, "tools/call", toolCall("get_status", new JsonObject(), true, false))).getAsJsonObject();
 		assertTrue(next.has("result"), "a finished call must not keep the server busy");
+	}
+
+	@Test
+	void onlyTheDashboardCanStayOutOfTheLog() throws Exception
+	{
+		for (boolean dashboard : new boolean[]{true, false})
+		{
+			JsonObject call = toolCall("get_client_state", new JsonObject(), dashboard, false);
+			call.getAsJsonObject("_meta").addProperty("openrune/quiet", true);
+			post(request(1, "tools/call", call));
+		}
+		HttpURLConnection conn = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/log").openConnection();
+		JsonArray entries = new JsonParser()
+			.parse(new String(conn.getInputStream().readAllBytes(), StandardCharsets.UTF_8))
+			.getAsJsonObject().getAsJsonArray("entries");
+		conn.disconnect();
+		assertEquals(1, entries.size());
+		assertFalse(entries.get(0).getAsJsonObject().get("fromDashboard").getAsBoolean());
 	}
 
 	private static JsonObject toolCall(String name, JsonObject args, boolean dashboard, boolean force)

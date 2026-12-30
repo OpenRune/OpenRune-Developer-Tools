@@ -14,12 +14,19 @@ export async function listTools() {
 }
 
 /** With force, a call that is still running is stopped to make way for this one. */
-export function callTool(name, args, { force = false } = {}) {
+export function callTool(name, args, { force = false, quiet = false } = {}) {
 	return request("tools/call", {
 		name,
 		arguments: args,
-		_meta: { "openrune/dashboard": true, "openrune/force": force },
+		_meta: { "openrune/dashboard": true, "openrune/force": force, "openrune/quiet": quiet },
 	});
+}
+
+/** Runs a tool for the page itself: no entry in the activity log, a failure is thrown. */
+export async function read(name, args = {}) {
+	const { content: [item], isError } = await callTool(name, args, { quiet: true });
+	if (isError) throw new Error(item.text);
+	return item.type === "image" ? `data:${item.mimeType};base64,${item.data}` : JSON.parse(item.text);
 }
 
 export const cancelCall = () => send({ method: "notifications/cancelled" });

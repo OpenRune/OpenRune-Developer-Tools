@@ -1,0 +1,66 @@
+import { signal } from "@preact/signals";
+import { loadNames } from "../../core/names.js";
+import { calls } from "../activity/calls.js";
+import { toText } from "./fields.js";
+import { SOURCES } from "./sources.js";
+
+const RECENT = 6;
+
+/** { fields: { "tool.field" or "field": choice }, conditions } from choices.json. */
+export const choices = signal({ fields: {}, conditions: {} });
+
+export async function loadChoices() {
+	choices.value = await (await fetch(new URL("./choices.json", import.meta.url))).json();
+}
+
+/** The conditions of wait_for each use only a few of its fields, so only those are shown. */
+export function fieldsFor(tool, draft) {
+	if (tool.name !== "wait_for") return tool.fields;
+	const condition = choices.value.conditions[draft.condition];
+	const { needs = [], uses = [] } = condition ?? {};
+	const wanted = ["condition", ...needs, ...uses, "timeoutMs"];
+	return wanted.map(name => tool.fields.find(field => field.name === name)).filter(Boolean)
+		.map(field => ({ ...field, required: field.required || needs.includes(field.name), help: shortHelp(field) }));
+}
+
+/** The help lists every condition, or names those a field is for. The form shows both by itself. */
+const shortHelp = ({ name, help }) => name === "condition" ? help.replace(/:.*$/, ".") : help.replace(/^[a-z_/]+: /, "");
+
+/**
+ * How a field is best filled in: { pick } for a few fixed values, { many } for several of them, or
+ * { load } for a searchable list. Lists marked `only` accept nothing else, `isOwnOnly` ones hold
+ * nothing but values used before.
+ */
+export function choiceFor(tool, field) {
+	const isCondition = tool.name === "wait_for" && field.name === "condition";
+	const choice = choices.value.fields[`${tool.name}.${field.name}`] ?? choices.value.fields[field.name] ?? {};
+	if (choice.pick) return { pick: choice.pick.map(toOption) };
+	if (choice.many) return { many: choice.many };
+	const own = isCondition ? async () => [{ title: "Conditions", options: conditionOptions() }]
+		: choice.enum ? async () => [{ title: "Allowed values", options: (await loadNames("enums"))[choice.enum].map(value => ({ value })) }]
+		: choice.suggest ? async () => [{ title: "Suggestions", options: choice.suggest.map(toOption) }]
+		: choice.from ? SOURCES[choice.from]
+		: async () => [];
+	return {
+		only: isCondition || Boolean(choice.enum),
+		isOwnOnly: !isCondition && !choice.enum && !choice.suggest && !choice.from,
+		load: async draft => {
+			const groups = await own(draft, tool);
+			const recent = isCondition || choice.enum ? [] : recentValues(tool, field);
+			return recent.length ? [{ title: "Recently used", options: recent }, ...groups] : groups;
+		},
+	};
+}
+
+const toOption = ([value, title]) => ({ value, title });
+
+const conditionOptions = () => Object.entries(choices.value.conditions).map(([value, { title }]) => ({ value, title }));
+
+function recentValues(tool, field) {
+	const values = new Set();
+	for (const call of calls.value) {
+		if (call.tool === tool.name && call.args[field.name] !== undefined) values.add(toText(call.args[field.name]));
+		if (values.size === RECENT) break;
+	}
+	return [...values].map(value => ({ value }));
+}

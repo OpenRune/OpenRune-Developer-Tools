@@ -43,7 +43,7 @@ class WebAssetsTest
 			"//secret.js", "/" + root.resolve("secret.js"), "/", "/index.html"})
 		{
 			WebAssets.Asset asset = assets.find(path);
-			assertTrue(asset == null || "local".equals(text(asset)), path);
+			assertTrue(asset == null || !text(asset).contains("secret"), path);
 		}
 		assertNull(bundled.find("/../McpHttpServer.class"));
 		assertNull(bundled.find("/features"));
@@ -56,6 +56,14 @@ class WebAssetsTest
 		assertNull(new WebAssets(folder).folder());
 		Files.writeString(folder.resolve("index.html"), "local");
 		assertEquals("local", text(new WebAssets(folder).find("/")));
+	}
+
+	@Test
+	void namesFromRuneLiteAreGenerated() throws IOException
+	{
+		assertTrue(text(bundled.find("/names/interfaces.json")).contains("\"12\":{\"name\":\"bankmain\""));
+		assertTrue(text(bundled.find("/names/items.json")).contains("\"4151\":\"abyssal_whip\""));
+		assertTrue(text(bundled.find("/names/enums.json")).contains("\"PROTECT_FROM_MAGIC\""));
 	}
 
 	/** There is no bundler to notice a mistyped import; the page would just stay blank. */

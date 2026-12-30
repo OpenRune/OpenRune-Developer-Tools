@@ -8,6 +8,7 @@ import { CallOutput } from "../activity/CallOutput.js";
 import { KindIcon, Status } from "../activity/CallParts.js";
 import { calls, clearFilters, pin } from "../activity/calls.js";
 import { KINDS } from "../activity/kinds.js";
+import { fieldsFor } from "./choices.js";
 import { Field } from "./Field.js";
 import { readDraft } from "./fields.js";
 import { draftOf, run, runTool, setDraft, stopRun } from "./tools.js";
@@ -40,23 +41,31 @@ function Form({ tool, isRunning }) {
 	const [showAll, setShowAll] = useState(false);
 	const draft = draftOf(tool.name);
 
-	const optional = tool.fields.filter(field => !field.required);
+	const fields = fieldsFor(tool, draft);
+	const optional = fields.filter(field => !field.required);
 	const isFolded = !showAll && optional.length > FEW_FIELDS;
-	const shown = isFolded ? tool.fields.filter(field => field.required || draft[field.name]) : tool.fields;
-	const hidden = tool.fields.length - shown.length;
+	const shown = isFolded ? fields.filter(field => field.required || draft[field.name]) : fields;
+	const hidden = fields.length - shown.length;
 
 	useLayoutEffect(() => {
 		form.current.querySelector("[aria-invalid=true]")?.focus();
 	}, [errors]);
 
-	const change = (name, text) => {
-		setDraft(tool.name, { ...draft, [name]: text });
-		if (errors[name]) setErrors({ ...errors, [name]: undefined });
+	const change = values => {
+		setDraft(tool.name, { ...draftOf(tool.name), ...values });
+		if (Object.keys(values).some(name => errors[name])) {
+			setErrors(Object.fromEntries(Object.entries(errors).filter(([name]) => !(name in values))));
+		}
+	};
+	/** A choice can answer several fields at once, such as an object and the tile it stands on. */
+	const fill = values => {
+		const known = Object.entries(values).filter(([name, value]) => value !== undefined && fields.some(field => field.name === name));
+		change(Object.fromEntries(known.map(([name, value]) => [name, String(value)])));
 	};
 	const submit = event => {
 		event.preventDefault();
 		if (isRunning) return;
-		const { args, errors: found } = readDraft(tool.fields, draft);
+		const { args, errors: found } = readDraft(fields, draft);
 		setErrors(found);
 		if (!Object.keys(found).length) runTool(tool, args);
 	};
@@ -70,8 +79,8 @@ function Form({ tool, isRunning }) {
 			${shown.length > 0 && html`
 				<div class="tool-fields">
 					${shown.map(field => html`
-						<${Field} key=${field.name} field=${field} value=${draft[field.name] ?? ""} error=${errors[field.name]}
-							onChange=${text => change(field.name, text)} />
+						<${Field} key=${field.name} tool=${tool} field=${field} draft=${draft} error=${errors[field.name]}
+							onChange=${text => change({ [field.name]: text })} onFill=${fill} />
 					`)}
 				</div>
 			`}

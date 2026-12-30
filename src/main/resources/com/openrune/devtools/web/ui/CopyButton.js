@@ -8,7 +8,7 @@ const LOOKS = {
 	blocked: { icon: "x", text: "Copying was blocked" },
 };
 
-export function CopyButton({ text }) {
+export function CopyButton({ text, label = LOOKS.idle.text }) {
 	const [state, setState] = useState("idle");
 
 	useEffect(() => {
@@ -22,7 +22,7 @@ export function CopyButton({ text }) {
 
 	return html`
 		<${Button} variant="subtle" icon=${LOOKS[state].icon} onClick=${copy}>
-			<span aria-live="polite">${LOOKS[state].text}</span>
+			<span aria-live="polite">${state === "idle" ? label : LOOKS[state].text}</span>
 		<//>
 	`;
 }
